@@ -69,18 +69,21 @@ class Latency:
 
     @staticmethod
     def from_values(values: List[float], unit: str) -> "Latency":
+        p50, p90, p95, p99 = np.percentile(values, [50, 90, 95, 99])
+        mean = np.mean(values)
+        stdev = np.std(values) if len(values) > 1 else 0
         return Latency(
             unit=unit,
             values=values,
             count=len(values),
             total=sum(values),
-            mean=np.mean(values),
-            p50=np.percentile(values, 50),
-            p90=np.percentile(values, 90),
-            p95=np.percentile(values, 95),
-            p99=np.percentile(values, 99),
-            stdev=np.std(values) if len(values) > 1 else 0,
-            stdev_=(np.std(values) / np.abs(np.mean(values))) * 100 if len(values) > 1 else 0,
+            mean=mean,
+            p50=p50,
+            p90=p90,
+            p95=p95,
+            p99=p99,
+            stdev=stdev,
+            stdev_=(stdev / np.abs(mean)) * 100 if len(values) > 1 else 0,
         )
 
     def to_plain_text(self) -> str:
