@@ -285,7 +285,7 @@ class InferenceScenario(Scenario[InferenceConfig]):
         # we don't register a per-token throughput,
         # it's a confusing metric and the same signal as the decode throughput
         self.report.generate.throughput = Throughput.from_latency(
-            generate_latency, self.atomic_decode_volume, unit=GENERATE_THROUGHPUT_UNIT
+            generate_latency, self.atomic_generate_volume, unit=GENERATE_THROUGHPUT_UNIT
         )
         self.report.prefill.throughput = Throughput.from_latency(
             prefill_latency, self.atomic_prefill_volume, unit=PREFILL_THROUGHPUT_UNIT
