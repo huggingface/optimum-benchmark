@@ -1,6 +1,7 @@
 import gc
 import os
 import time
+import unittest.mock as mock
 from importlib import reload
 from logging import getLogger
 from tempfile import TemporaryDirectory
@@ -11,6 +12,7 @@ import torch
 
 from optimum_benchmark import Benchmark, BenchmarkConfig, InferenceConfig, ProcessConfig, PyTorchConfig, TrainingConfig
 from optimum_benchmark.import_utils import get_git_revision_hash
+from optimum_benchmark.scenarios.inference.scenario import InferenceScenario
 from optimum_benchmark.system_utils import is_nvidia_system, is_rocm_system
 from optimum_benchmark.trackers import LatencySessionTracker, MemoryTracker
 
@@ -117,6 +119,34 @@ def test_api_launch(device, scenario, library, task, model):
 
     benchmark = Benchmark(config=benchmark_config, report=benchmark_report)
     benchmark.push_to_hub(repo_id=PUSH_REPO_ID, subfolder=benchmark_name)
+
+
+@pytest.mark.parametrize("num_beams", [1, 3])
+def test_api_cpu_generate_throughput_with_per_token_tracking(num_beams):
+    config = InferenceConfig(
+        duration=0,
+        iterations=1,
+        warmup_runs=0,
+        input_shapes={"batch_size": 2, "sequence_length": 8},
+        generate_kwargs={"min_new_tokens": 4, "max_new_tokens": 4, "num_beams": num_beams},
+    )
+
+    def generate(inputs, kwargs):
+        for _ in range(kwargs["max_new_tokens"]):
+            kwargs["logits_processor"](None, None)
+
+    backend = mock.Mock(model_shapes={}, generate=generate)
+    backend.config.name = "pytorch"
+    backend.config.device = "cpu"
+    backend.config.task = "text-generation"
+    backend.config.model_type = "gpt2"
+    report = InferenceScenario(config).run(backend)
+
+    # Generation counts input samples. Decode counts three tokens per beam after prefill.
+    assert report.generate.throughput.unit == "samples/s"
+    assert report.generate.throughput.value == pytest.approx(2 / report.generate.latency.mean)
+    assert report.decode.throughput.unit == "tokens/s"
+    assert report.decode.throughput.value == pytest.approx(2 * num_beams * 3 / report.decode.latency.mean)
 
 
 def test_api_push_to_hub_mixin():
