@@ -342,6 +342,9 @@ class PerTokenLatencySessionTrackerLogitsProcessor:
 
     @contextmanager
     def track(self):
+        # Only pair adjacent token events from the same call.
+        self.per_token_events.clear()
+
         if self.is_pytorch_cuda:
             start_event = torch.cuda.Event(enable_timing=True)
             end_event = torch.cuda.Event(enable_timing=True)
@@ -446,7 +449,11 @@ class PerTokenLatencySessionTrackerLogitsProcessor:
 
         return Latency.from_values(latencies, unit=LATENCY_UNIT)
 
-    def get_per_token_latency(self) -> Latency:
+    def get_per_token_latency(self) -> Optional[Latency]:
+        # A single token per call gives no interval to report.
+        if len(self.per_token_events) == 1 and not self.per_token_start_events:
+            return None
+
         assert len(self.per_token_start_events) == len(self.per_token_end_events) > 0
 
         if self.is_pytorch_cuda:
@@ -519,6 +526,9 @@ class PerStepLatencySessionTrackerPipelineCallback:
 
     @contextmanager
     def track(self):
+        # Only pair adjacent step events from the same call.
+        self.per_step_events.clear()
+
         if self.is_pytorch_cuda:
             start_event = torch.cuda.Event(enable_timing=True)
             end_event = torch.cuda.Event(enable_timing=True)
@@ -548,7 +558,11 @@ class PerStepLatencySessionTrackerPipelineCallback:
 
         return callback_kwargs
 
-    def get_step_latency(self) -> Latency:
+    def get_step_latency(self) -> Optional[Latency]:
+        # A single step per call gives no interval to report.
+        if len(self.per_step_events) == 1 and not self.per_step_start_events:
+            return None
+
         assert len(self.per_step_start_events) == len(self.per_step_end_events) > 0
 
         if self.is_pytorch_cuda:
