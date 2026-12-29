@@ -4,6 +4,7 @@ import time
 from importlib import reload
 from logging import getLogger
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -12,7 +13,12 @@ import torch
 from optimum_benchmark import Benchmark, BenchmarkConfig, InferenceConfig, ProcessConfig, PyTorchConfig, TrainingConfig
 from optimum_benchmark.import_utils import get_git_revision_hash
 from optimum_benchmark.system_utils import is_nvidia_system, is_rocm_system
-from optimum_benchmark.trackers import LatencySessionTracker, MemoryTracker
+from optimum_benchmark.trackers import (
+    LatencySessionTracker,
+    MemoryTracker,
+    PerStepLatencySessionTrackerPipelineCallback,
+    PerTokenLatencySessionTrackerLogitsProcessor,
+)
 
 LOGGER = getLogger("test-api")
 
@@ -206,6 +212,59 @@ def test_api_latency_tracker(device, backend):
     assert latency.mean < 1.1
     assert latency.mean > 0.9
     assert len(latency.values) == 2
+
+
+def test_api_cpu_per_token_latency_across_generations():
+    tracker = PerTokenLatencySessionTrackerLogitsProcessor(device="cpu", backend="pytorch")
+
+    with tracker.session(), patch("optimum_benchmark.trackers.latency.time") as clock:
+        # Each call records its start, one event per token, and its end.
+        clock.perf_counter.side_effect = [0, 1, 3, 6, 7, 100, 103, 107, 108]
+        for num_tokens in (3, 2):
+            with tracker.track():
+                for _ in range(num_tokens):
+                    tracker(None, None)
+
+        assert tracker.count() == 2
+
+    assert tracker.get_per_token_latency().values == [2, 3, 4]
+    assert tracker.get_generate_latency().values == [7, 8]
+    assert tracker.get_prefill_latency().values == [1, 3]
+    assert tracker.get_decode_latency().values == [6, 5]
+
+
+def test_api_cpu_per_step_latency_across_calls():
+    tracker = PerStepLatencySessionTrackerPipelineCallback(device="cpu", backend="pytorch")
+
+    with tracker.session(), patch("optimum_benchmark.trackers.latency.time") as clock:
+        # A single-step call contributes no interval between steps.
+        clock.perf_counter.side_effect = [0, 1, 3, 6, 7, 100, 103, 108, 200, 201, 205, 206]
+        for num_steps in (3, 1, 2):
+            with tracker.track():
+                for step_index in range(num_steps):
+                    tracker(None, step_index, None, {})
+
+        assert tracker.count() == 3
+
+    assert tracker.get_step_latency().values == [2, 3, 4]
+    assert tracker.get_call_latency().values == [7, 8, 6]
+
+
+def test_api_cpu_per_call_single_callback():
+    tokens = PerTokenLatencySessionTrackerLogitsProcessor(device="cpu", backend="pytorch")
+    steps = PerStepLatencySessionTrackerPipelineCallback(device="cpu", backend="pytorch")
+
+    with tokens.session(), steps.session():
+        for _ in range(2):
+            with tokens.track():
+                tokens(None, None)
+            with steps.track():
+                steps(None, 0, None, {})
+
+    assert tokens.get_per_token_latency() is None
+    assert steps.get_step_latency() is None
+    assert tokens.get_generate_latency().count == 2
+    assert steps.get_call_latency().count == 2
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
